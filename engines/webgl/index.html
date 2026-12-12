@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Small Hours • Mask laboratory</title>
+<style>
+body{max-width:960px;margin:5vh auto;padding:0 4%;font:17px/1.6 system-ui;background:#141728;color:#fae8c7}canvas{display:block;width:100%;margin:1.4em 0;border-radius:12px}input,button{font:inherit;accent-color:#efb36f;max-width:95%}input[type=range]{width:50%;vertical-align:middle}button{background:#ffd29c;color:#20172b;padding:.25em 1em;border:0;border-radius:1em}label{display:block}
+</style>
+<h1>From dusk to midnight</h1>
+<p>Choose a PNG from <code>masks/1920x1080_png</code> to replace the diagonal test ramp. All rendering stays on this device.</p>
+<label>Reveal mask <input type="file" id="mask" accept="image/png"></label>
+<canvas width="1280" height="720" id="view">WebGL is required.</canvas>
+<button id="play">Replay</button>
+<label>Time <input id="time" type="range" min="0" max="1" value="0.5" step="0.001"></label>
+<label>Feather <input id="edge" type="range" min=".002" max=".25" value=".035" step=".001"></label>
+<label><input type="checkbox" id="rev"> Reveal white first</label>
+<p role="status" id="status"></p>
+<script id="vert" type="x-shader/x-vertex">
+attribute vec2 pos;
+varying vec2 uv;
+void main() {
+    uv = pos * 0.5 + 0.5;
+    gl_Position = vec4(pos, 0., 1.);
+}
+</script>
+<script id="frag" type="x-shader/x-fragment">
+precision mediump float;
+varying vec2 uv;
+uniform sampler2D maskMap;
+uniform float progress, feather;
+uniform bool backwards;
+void main() {
+    float m = texture2D(maskMap, uv).r;
+    if (backwards) m = 1.0 - m;
+    float p = mix(-feather, 1.0 + feather, progress);
+    float wipe = smoothstep(m-feather, m+feather, p);
+    vec3 a = mix(vec3(.84,.24,.28), vec3(1.,.77,.47), uv.y);
+    vec3 b = mix(vec3(.19,.28,.5), vec3(.04,.07,.2), uv.y);
+    a += vec3(.7,.48,.39)*(1.-smoothstep(.099,.102,length((uv-vec2(.28,.62))*vec2(1.778,1.))));
+    b += vec3(.8,.87,.9)*(1.-smoothstep(.075,.078,length((uv-vec2(.71,.68))*vec2(1.778,1.))));
+    gl_FragColor = vec4(mix(a,b,wipe),1.);
+}
+</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const gl=el('view').getContext('webgl');
+if(!gl){el('status').textContent='Enable WebGL to use this example.'; throw Error('WebGL unavailable');}
+const program=gl.createProgram();
+for(const [id,kind] of [['vert',gl.VERTEX_SHADER],['frag',gl.FRAGMENT_SHADER]]){
+  const s=gl.createShader(kind);
+  gl.shaderSource(s,el(id).textContent);
+  gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+  gl.attachShader(program,s);
+}
+gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+const pos=gl.getAttribLocation(program,'pos');
+gl.enableVertexAttribArray(pos);
+gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);
+const tex=gl.TEXTURE_2D;
+gl.bindTexture(tex,gl.createTexture());
+for(const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(tex,key,gl.CLAMP_TO_EDGE);
+gl.texParameteri(tex,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+gl.texParameteri(tex,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texImage2D(tex,0,gl.LUMINANCE,2,2,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,new Uint8Array([0,128,0,0,128,255,0,0]));
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
+const loc=s=>gl.getUniformLocation(program,s);
+function draw(){
+  gl.uniform1f(loc('progress'),+el('time').value);
+  gl.uniform1f(loc('feather'),+el('edge').value);
+  gl.uniform1i(loc('backwards'),+el('rev').checked);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+let pending;
+for(const id of ['time','edge','rev'])el(id).oninput=()=>{cancelAnimationFrame(pending);draw();};
+el('play').onclick=()=>{
+  cancelAnimationFrame(pending);
+  const start=performance.now();
+  function tick(t){
+    el('time').value=Math.min(1,(t-start)/1200);
+    draw();
+    if(t-start<1200)pending=requestAnimationFrame(tick);
+  }
+  tick(start);
+};
+el('mask').onchange=async event=>{
+  const f=event.target.files[0];
+  if(!f)return;
+  const img=new Image();
+  img.src=URL.createObjectURL(f);
+  try{
+    await img.decode();
+    gl.texImage2D(tex,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);
+    el('status').textContent=f.name+' • '+img.naturalWidth+' × '+img.naturalHeight;
+    el('play').click();
+  }catch(e){el('status').textContent='Choose a valid mask PNG.';}
+  finally{URL.revokeObjectURL(img.src);}
+};
+draw();
+</script>
+</html>
